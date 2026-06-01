@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>双端同步·满分连点器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: linear-gradient(-45deg, #7B68EE, #9370DB, #4169E1, #1E90FF);
+            background-size: 400% 400%;
+            animation: gradientFlow 20s ease infinite;
+        }
+
+        @keyframes gradientFlow {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        /* 初始居中输入界面 */
+        .start-box {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .start-box input {
+            width: 400px;
+            height: 48px;
+            padding: 0 20px;
+            border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.3);
+            background: rgba(255,255,255,0.2);
+            color: #fff;
+            font-size: 16px;
+            outline: none;
+            backdrop-filter: blur(10px);
+        }
+
+        .start-box input::placeholder {
+            color: rgba(255,255,255,0.7);
+        }
+
+        .start-box button {
+            padding: 12px 36px;
+            border-radius: 16px;
+            border: none;
+            background: #fff;
+            color: #6a5acd;
+            font-weight: 600;
+            font-size: 16px;
+            cursor: pointer;
+            transition: 0.25s;
+        }
+
+        .start-box button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 16px rgba(0,0,0,0.15);
+        }
+
+        /* 全屏网页容器 */
+        .full-iframe-wrap {
+            width: 100vw;
+            height: 100vh;
+            display: none;
+        }
+
+        #main-iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        /* 左上角选点提示 */
+        .select-tip {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            padding: 12px 20px;
+            background: rgba(255, 80, 80, 0.85);
+            color: #fff;
+            border-radius: 12px;
+            backdrop-filter: blur(10px);
+            z-index: 9998;
+            display: none;
+            font-weight: 500;
+        }
+
+        /* 右上角确定按钮 */
+        .confirm-btn {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            padding: 12px 24px;
+            border-radius: 12px;
+            border: none;
+            background: #ffffff;
+            color: #6a5acd;
+            font-weight: 600;
+            z-index: 9999;
+            cursor: pointer;
+            display: none;
+        }
+
+        /* 同步控制面板 */
+        .sync-panel {
+            position: fixed;
+            top: 80px;
+            right: 24px;
+            background: rgba(255,255,255,0.2);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            padding: 20px;
+            border-radius: 20px;
+            border: 1px solid rgba(255,255,255,0.3);
+            z-index: 9999;
+            display: none;
+            min-width: 220px;
+        }
+
+        .sync-panel p {
+            color: #fff;
+            margin: 10px 0;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .sync-panel input {
+            width: 80px;
+            padding: 8px;
+            border-radius: 10px;
+            border: 1px solid rgba(255,255,255,0.3);
+            background: rgba(255,255,255,0.2);
+            color: #fff;
+            text-align: center;
+            outline: none;
+        }
+
+        .sync-panel button {
+            width: 100%;
+            padding: 10px;
+            margin-top: 12px;
+            border-radius: 12px;
+            border: none;
+            background: #fff;
+            color: #6a5acd;
+            font-weight: 600;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+<!-- 初始居中输入框 -->
+<div class="start-box" id="startBox">
+    <input type="text" id="urlInput" placeholder="请输入要同步的网页地址">
+    <button onclick="enterFullWeb()">进入全屏网页</button>
+</div>
+
+<!-- 全屏网页区域 -->
+<div class="full-iframe-wrap" id="iframeWrap">
+    <iframe id="main-iframe"></iframe>
+</div>
+
+<!-- 选点提示 -->
+<div class="select-tip" id="selectTip">请直接点击下方网页选择位置</div>
+<button class="confirm-btn" id="confirmBtn" onclick="lockPosition()">确定选择</button>
+
+<!-- 同步控制面板 -->
+<div class="sync-panel" id="syncPanel">
+    <p>点击间隔(秒)：<input type="number" id="rateInput" value="1" step="0.1"></p>
+    <button onclick="toggleSyncClick()">开启双端同步连点</button>
+</div>
+
+<script>
+// 全局同步变量 + 本地存储打通双端
+let isSelecting = false;
+let syncTimer = null;
+
+// 初始化读取本地同步数据
+function initSyncData() {
+    if(!localStorage.getItem('syncPosX')) localStorage.setItem('syncPosX', 0);
+    if(!localStorage.getItem('syncPosY')) localStorage.setItem('syncPosY', 0);
+    if(!localStorage.getItem('syncRate')) localStorage.setItem('syncRate', 1);
+    if(!localStorage.getItem('syncRunning')) localStorage.setItem('syncRunning', 'false');
+}
+initSyncData();
+
+const startBox = document.getElementById('startBox');
+const iframeWrap = document.getElementById('iframeWrap');
+const mainIframe = document.getElementById('main-iframe');
+const urlInput = document.getElementById('urlInput');
+const selectTip = document.getElementById('selectTip');
+const confirmBtn = document.getElementById('confirmBtn');
+const syncPanel = document.getElementById('syncPanel');
+const rateInput = document.getElementById('rateInput');
+
+// 进入全屏网页
+function enterFullWeb() {
+    let url = urlInput.value.trim();
+    if(!url) return alert('请输入网页地址！');
+    if(!url.startsWith('http')) url = 'https://' + url;
+
+    startBox.style.display = 'none';
+    iframeWrap.style.display = 'block';
+    mainIframe.src = url;
+}
+
+// 网页加载完成开启选点
+mainIframe.onload = () => {
+    isSelecting = true;
+    selectTip.style.display = 'block';
+    confirmBtn.style.display = 'block';
+    syncPanel.style.display = 'none';
+};
+
+// 点击页面记录位置，存入本地实现双端同步
+document.addEventListener('click', e => {
+    if(!isSelecting) return;
+    localStorage.setItem('syncPosX', e.clientX);
+    localStorage.setItem('syncPosY', e.clientY);
+    selectTip.innerText = '已同步位置，请点击确定';
+});
+
+// 锁定位置，打开同步面板
+function lockPosition() {
+    isSelecting = false;
+    selectTip.style.display = 'none';
+    confirmBtn.style.display = 'none';
+    syncPanel.style.display = 'block';
+    rateInput.value = localStorage.getItem('syncRate');
+}
+
+// 双端同步连点核心
+function toggleSyncClick() {
+    let isRunning = localStorage.getItem('syncRunning') === 'true';
+
+    if(isRunning) {
+        clearInterval(syncTimer);
+        localStorage.setItem('syncRunning', 'false');
+        syncPanel.querySelector('button').innerText = '开启双端同步连点';
+        return;
+    }
+
+    // 更新同步频率
+    let rate = parseFloat(rateInput.value) || 1;
+    localStorage.setItem('syncRate', rate);
+
+    localStorage.setItem('syncRunning', 'true');
+    syncPanel.querySelector('button').innerText = '关闭双端同步连点';
+
+    // 本地页面自动点击
+    syncTimer = setInterval(() => {
+        let x = parseFloat(localStorage.getItem('syncPosX'));
+        let y = parseFloat(localStorage.getItem('syncPosY'));
+
+        const evt = new MouseEvent('click', {
+            clientX: x,
+            clientY: y,
+            bubbles: true
+        });
+        document.dispatchEvent(evt);
+    }, rate * 1000);
+}
+
+// 监听本地存储变化，另一个网页自动同步触发
+window.addEventListener('storage', (e) => {
+    if(e.key === 'syncRunning') {
+        let status = localStorage.getItem('syncRunning');
+        if(status === 'true') {
+            toggleSyncClick();
+        }
+    }
+});
+
+// 回车快速进入
+urlInput.addEventListener('keydown', e => e.key === 'Enter' && enterFullWeb());
+</script>
+
+</body>
+</html>
